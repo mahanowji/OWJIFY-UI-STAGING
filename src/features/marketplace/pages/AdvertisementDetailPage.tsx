@@ -43,6 +43,30 @@ import { marketplaceApi } from '../api/marketplaceApi'
 import { useAuth } from '../../auth/context/AuthContext'
 import type { AdvertisementDetailDto } from '../../professional/types/professional.types'
 
+function formatPriceTypeLabel(priceType: any): string {
+  const s = String(priceType).toLowerCase()
+  if (priceType === 2 || s === 'hourly' || s === '2') return '/ hour'
+  if (priceType === 1 || s === 'fixed' || s === '1') return 'Fixed Project'
+  if (priceType === 3 || s === 'startingat' || s === '3') return 'Starting At'
+  if (priceType === 4 || s === 'negotiable' || s === '4') return 'Negotiable'
+  return 'Fixed Project'
+}
+
+const DEFAULT_AD_PLACEHOLDER =
+  'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="700" viewBox="0 0 1200 700"><rect width="1200" height="700" fill="%230f172a"/><rect x="480" y="240" width="240" height="170" rx="16" fill="none" stroke="%23334155" stroke-width="6"/><circle cx="550" cy="300" r="22" fill="%23334155"/><path d="M500 375 L570 310 L640 360 L690 325" fill="none" stroke="%23334155" stroke-width="6"/><text x="600" y="470" font-family="system-ui,sans-serif" font-size="24" fill="%2364748b" text-anchor="middle" font-weight="700">No Image Uploaded</text></svg>'
+
+function resolveImageUrl(url?: string | null): string {
+  if (!url || typeof url !== 'string' || !url.trim()) {
+    return DEFAULT_AD_PLACEHOLDER
+  }
+  const clean = url.trim()
+  if (clean.startsWith('http://') || clean.startsWith('https://') || clean.startsWith('data:')) {
+    return clean
+  }
+  const baseUrl = (import.meta.env.VITE_API_URL as string)?.replace(/\/api\/?$/, '') || ''
+  return baseUrl ? `${baseUrl}${clean.startsWith('/') ? '' : '/'}${clean}` : clean
+}
+
 export function AdvertisementDetailPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
@@ -82,6 +106,42 @@ export function AdvertisementDetailPage() {
   const [toastMessage, setToastMessage] = useState<string | null>(null)
   const [toastSeverity, setToastSeverity] = useState<'success' | 'error' | 'info'>('success')
 
+  const handleBack = () => {
+    // If navigation history exists in the current tab
+    if (window.history.length > 1 && window.history.state && (window.history.state as any).idx > 0) {
+      navigate(-1)
+      return
+    }
+
+    // If opened in a separate window/tab
+    if (window.opener) {
+      window.close()
+      return
+    }
+
+    // Check referrer
+    if (document.referrer && document.referrer.includes('/operator/reports')) {
+      navigate('/operator/reports')
+      return
+    }
+    if (document.referrer && document.referrer.includes('/admin/reports')) {
+      navigate('/admin/reports')
+      return
+    }
+    if (document.referrer && document.referrer.includes('/dashboard/support')) {
+      navigate('/dashboard/support?tab=reports')
+      return
+    }
+
+    // Fallback
+    navigate(-1)
+    setTimeout(() => {
+      if (window.location.pathname.includes('/ad/')) {
+        navigate('/explore')
+      }
+    }, 120)
+  }
+
   useEffect(() => {
     if (!id) return
 
@@ -89,17 +149,22 @@ export function AdvertisementDetailPage() {
       setIsLoading(true)
       try {
         const res = await marketplaceApi.getAdvertisementById(id)
-        if (res.data?.data) {
-          const adData = res.data.data
+        const adData = res.data?.data || (res.data as any)
+        if (adData && (adData.id || adData.title)) {
           setAd(adData)
-          const primary =
+          const anyAd = adData as any
+          const primaryCandidate =
             adData.primaryImageUrl ||
-            (adData.images && adData.images[0]?.imageUrl) ||
-            ''
-          setActiveImage(primary)
+            (adData.imageUrls && adData.imageUrls.length > 0 ? adData.imageUrls[0] : null) ||
+            (adData.images && adData.images.length > 0 ? (adData.images[0]?.imageUrl || adData.images[0]) : null) ||
+            anyAd.coverImageUrl ||
+            anyAd.imageUrl ||
+            null
 
-          // Load reviews
-          loadReviews(id, adData.professionalProfileId)
+          setActiveImage(resolveImageUrl(primaryCandidate))
+
+          // Load reviews specifically for this advertisement
+          loadReviews(id)
         }
       } catch (err: any) {
         setToastSeverity('error')
@@ -112,21 +177,13 @@ export function AdvertisementDetailPage() {
     loadData()
   }, [id])
 
-  const loadReviews = async (adId: string, proId?: string) => {
+  const loadReviews = async (adId: string) => {
     setIsReviewsLoading(true)
     try {
-      // First try ad reviews, then pro reviews
-      const res = await marketplaceApi.getAdvertisementReviews(adId, 1, 30)
-      if (res.data?.data?.items) {
-        setReviews(res.data.data.items)
-      } else if (proId) {
-        const proRes = await marketplaceApi.getProfessionalReviews(proId, 1, 30)
-        if (proRes.data?.data?.items) {
-          setReviews(proRes.data.data.items)
-        }
-      }
+      const res = await marketplaceApi.getAdvertisementReviews(adId, 1, 50)
+      const list = res.data?.data?.items || (res.data as any)?.items || (Array.isArray(res.data?.data) ? res.data.data : [])
+      setReviews(list)
     } catch {
-      // Reviews might be empty
       setReviews([])
     } finally {
       setIsReviewsLoading(false)
@@ -220,7 +277,7 @@ export function AdvertisementDetailPage() {
       setComment('')
 
       // Reload reviews
-      loadReviews(ad.id, ad.professionalProfileId)
+      loadReviews(ad.id)
     } catch (err: any) {
       setToastSeverity('error')
       setToastMessage(err?.response?.data?.message || 'Failed to submit review.')
@@ -311,6 +368,26 @@ export function AdvertisementDetailPage() {
     ? Math.round((reviews.reduce((acc: number, r: any) => acc + (Number(r.timelinessRating) || 5), 0) / (reviews.length * 5)) * 100)
     : (avgRating > 0 ? Math.round((avgRating / 5) * 100) : 100)
 
+  const allImages: string[] = []
+  if (ad) {
+    if (ad.primaryImageUrl) {
+      const u = resolveImageUrl(ad.primaryImageUrl)
+      if (!allImages.includes(u)) allImages.push(u)
+    }
+    if (ad.imageUrls && Array.isArray(ad.imageUrls)) {
+      ad.imageUrls.forEach((url: string) => {
+        const u = resolveImageUrl(url)
+        if (u && !allImages.includes(u)) allImages.push(u)
+      })
+    }
+    if (ad.images && Array.isArray(ad.images)) {
+      ad.images.forEach((img: any) => {
+        const u = resolveImageUrl(typeof img === 'string' ? img : img?.imageUrl)
+        if (u && !allImages.includes(u)) allImages.push(u)
+      })
+    }
+  }
+
   return (
     <Box sx={{ bgcolor: 'background.default', minHeight: '100vh', pb: 10 }}>
       {/* Top Fixed Navigation Bar - Never scrolls */}
@@ -333,7 +410,7 @@ export function AdvertisementDetailPage() {
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <Button
               startIcon={<ArrowBackIcon />}
-              onClick={() => navigate(-1)}
+              onClick={handleBack}
               sx={{
                 color: 'text.secondary',
                 fontWeight: 700,
@@ -431,6 +508,11 @@ export function AdvertisementDetailPage() {
                     'https://images.unsplash.com/photo-1460925895917-afdab827c52f?w=1200&auto=format&fit=crop'
                   }
                   alt={ad.title}
+                  onError={(e: any) => {
+                    e.currentTarget.onerror = null
+                    e.currentTarget.src =
+                      'https://images.unsplash.com/photo-1460925895917-afdab827c52f?w=1200&auto=format&fit=crop'
+                  }}
                   sx={{
                     width: '100%',
                     height: '100%',
@@ -459,15 +541,20 @@ export function AdvertisementDetailPage() {
               </Box>
 
               {/* Thumbnails */}
-              {ad.images && ad.images.length > 1 && (
+              {allImages.length > 1 && (
                 <Box sx={{ display: 'flex', gap: 1.5, overflowX: 'auto', pb: 1 }}>
-                  {ad.images.map((img: any) => (
+                  {allImages.map((imgUrl: string, idx: number) => (
                     <Box
-                      key={img.id}
+                      key={idx}
                       component="img"
-                      src={img.imageUrl}
-                      alt="Thumbnail"
-                      onClick={() => setActiveImage(img.imageUrl)}
+                      src={imgUrl}
+                      alt={`Thumbnail ${idx + 1}`}
+                      onClick={() => setActiveImage(imgUrl)}
+                      onError={(e: any) => {
+                        e.currentTarget.onerror = null
+                        e.currentTarget.src =
+                          'https://images.unsplash.com/photo-1460925895917-afdab827c52f?w=300&auto=format&fit=crop'
+                      }}
                       sx={{
                         width: 72,
                         height: 72,
@@ -475,7 +562,7 @@ export function AdvertisementDetailPage() {
                         objectFit: 'cover',
                         cursor: 'pointer',
                         border: '2px solid',
-                        borderColor: activeImage === img.imageUrl ? 'primary.main' : 'transparent',
+                        borderColor: activeImage === imgUrl ? 'primary.main' : 'transparent',
                         transition: 'all 0.2s ease',
                         '&:hover': { borderColor: 'primary.main' },
                       }}
@@ -533,7 +620,7 @@ export function AdvertisementDetailPage() {
                   ${ad.price}
                 </Typography>
                 <Typography sx={{ color: 'text.secondary', fontWeight: 700, fontSize: '0.95rem' }}>
-                  {ad.priceType === 1 ? '/ hour' : 'Fixed Project'}
+                  {formatPriceTypeLabel(ad.priceType)}
                 </Typography>
               </Box>
 

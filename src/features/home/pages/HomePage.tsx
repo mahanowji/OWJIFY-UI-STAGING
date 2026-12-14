@@ -69,6 +69,18 @@ function OwjifyLogo() {
   )
 }
 
+function formatPriceType(priceType: any): string {
+  const s = String(priceType).toLowerCase()
+  if (priceType === 2 || s === 'hourly' || s === '2') return '/hr'
+  if (priceType === 1 || s === 'fixed' || s === '1') return 'Fixed'
+  if (priceType === 3 || s === 'startingat' || s === '3') return 'Starting at'
+  if (priceType === 4 || s === 'negotiable' || s === '4') return 'Negotiable'
+  return 'Fixed'
+}
+
+const DEFAULT_AD_PLACEHOLDER =
+  'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400"><rect width="600" height="400" fill="%230f172a"/><rect x="230" y="130" width="140" height="100" rx="12" fill="none" stroke="%23334155" stroke-width="4"/><circle cx="270" cy="165" r="14" fill="%23334155"/><path d="M240 215 L285 175 L325 205 L355 185" fill="none" stroke="%23334155" stroke-width="4"/><text x="300" y="270" font-family="system-ui,sans-serif" font-size="16" fill="%2364748b" text-anchor="middle" font-weight="700">No Image Uploaded</text></svg>'
+
 const FAQ_ITEMS = [
   {
     question: 'How do I search and hire a specialist on OWJIFY?',
@@ -147,8 +159,10 @@ export function HomePage() {
         status: 1, // Approved / Published ads only
       }
 
-      if (selectedPriceType === 'fixed') params.priceType = 2
-      if (selectedPriceType === 'hourly') params.priceType = 1
+      if (selectedPriceType === 'fixed') params.priceType = 1
+      if (selectedPriceType === 'hourly') params.priceType = 2
+      if (selectedPriceType === 'startingat') params.priceType = 3
+      if (selectedPriceType === 'negotiable') params.priceType = 4
 
       const res = await marketplaceApi.getAdvertisements(params)
       setAds((res.data?.data as any)?.items || (res.data as any)?.items || [])
@@ -898,7 +912,7 @@ export function HomePage() {
                 const displayPhoto =
                   ad.primaryImageUrl ||
                   (ad.imageUrls && ad.imageUrls.length > 0 ? ad.imageUrls[0] : null) ||
-                  'https://images.unsplash.com/photo-1460925895917-afdab827c52f?w=600&auto=format&fit=crop'
+                  DEFAULT_AD_PLACEHOLDER
 
                 return (
                   <Card
@@ -936,7 +950,8 @@ export function HomePage() {
                           '&:hover': { transform: 'scale(1.05)' },
                         }}
                         onError={(e: any) => {
-                          e.target.src = 'https://images.unsplash.com/photo-1460925895917-afdab827c52f?w=600&auto=format&fit=crop'
+                          e.currentTarget.onerror = null
+                          e.currentTarget.src = DEFAULT_AD_PLACEHOLDER
                         }}
                       />
 
@@ -957,7 +972,7 @@ export function HomePage() {
                           boxShadow: '0 4px 10px rgba(0,0,0,0.5)',
                         }}
                       >
-                        ${ad.price} {ad.priceType === 1 ? '/hr' : 'Fixed'}
+                        ${ad.price} {formatPriceType(ad.priceType)}
                       </Box>
 
                       {/* Favorite Button */}
@@ -1621,12 +1636,16 @@ export function HomePage() {
                   >
                     <Box
                       component="img"
-                      src={selectedAdImage || (selectedAd.images && selectedAd.images[0]?.imageUrl) || ''}
+                      src={selectedAdImage || (selectedAd.images && selectedAd.images[0]?.imageUrl) || DEFAULT_AD_PLACEHOLDER}
                       alt={selectedAd.title}
                       sx={{
                         width: '100%',
                         height: '100%',
                         objectFit: 'cover',
+                      }}
+                      onError={(e: any) => {
+                        e.currentTarget.onerror = null
+                        e.currentTarget.src = DEFAULT_AD_PLACEHOLDER
                       }}
                     />
                     <Box
@@ -1644,7 +1663,7 @@ export function HomePage() {
                         fontSize: '1rem',
                       }}
                     >
-                      ${selectedAd.price} {selectedAd.priceType === 1 ? '/hr' : 'Fixed'}
+                      ${selectedAd.price} {formatPriceType(selectedAd.priceType)}
                     </Box>
                   </Box>
 
